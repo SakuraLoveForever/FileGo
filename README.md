@@ -16,11 +16,11 @@ Windows 桌面定时文件复制工具。按组管理任务，将源文件或文
 
 ### 主窗口
 
-![FileGo 深色主窗口](screenshots/main-window.png)
+![FileGo 深色主窗口](screenshots/main-window-dark.png)
 
 ### 任务编辑
 
-![FileGo 深色任务编辑窗口](screenshots/task-dialog.png)
+![FileGo 深色任务编辑窗口](screenshots/task-dialog-dark.png)
 
 ## 运行
 
