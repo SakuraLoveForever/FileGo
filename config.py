@@ -19,19 +19,13 @@ LOG_FILE = DATA_DIR / "filego.log"
 LOG_FORMAT = "%(asctime)s [%(levelname)s] %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
-# 主题
-THEME_LIGHT = "light"  # 浅色（flatly）
-THEME_DARK = "dark"    # 深色（darkly）
-APP_THEMES = {
-    THEME_LIGHT: "flatly",
-    THEME_DARK: "darkly",
-}
+# 固定使用 ttkbootstrap 深色主题
+APP_THEME = "darkly"
 
 # 默认配置
 DEFAULT_CONFIG = {
     "schema_version": 1,
     "poll_interval_seconds": 15,
-    "theme": THEME_LIGHT,
     "autostart_enabled": False,
     "autostart_minimized": True,  # 开机自启动时最小化到系统托盘
     "start_minimized": False,     # 正常启动时最小化到系统托盘

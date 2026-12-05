@@ -82,10 +82,7 @@ class GroupPanel(ttk.Frame):
 
     def _get_bg_color(self):
         """获取当前主题的背景色。"""
-        try:
-            return self.master.master.style.colors.get("bg", "#f5f5f5")
-        except Exception:
-            return "#f5f5f5"
+        return self.winfo_toplevel().style.colors.bg
 
     def _on_canvas_resize(self, event):
         self._canvas.itemconfig(self._canvas_window, width=event.width)

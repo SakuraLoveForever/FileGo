@@ -19,8 +19,6 @@ from config import (
     SCHEDULE_MANUAL,
     BACKUP_FILE,
     BACKUP_FOLDER,
-    THEME_LIGHT,
-    THEME_DARK,
 )
 from models.task import Task
 from models.task_group import TaskGroup
@@ -444,7 +442,6 @@ class SettingsDialog(tk.Toplevel):
         self._on_save = on_save
 
         self._poll_var = tk.IntVar(value=config.get("poll_interval_seconds", 15))
-        self._theme_var = tk.StringVar(value=config.get("theme", THEME_LIGHT))
         self._close_tray_var = tk.BooleanVar(value=config.get("close_to_tray", True))
         self._start_minimized_var = tk.BooleanVar(value=config.get("start_minimized", False))
         self._notify_success_var = tk.BooleanVar(value=config.get("notify_on_success", False))
@@ -482,16 +479,6 @@ class SettingsDialog(tk.Toplevel):
         ttk.Label(sf, text="轮询间隔(秒):").pack(side=LEFT)
         ttk.Spinbox(sf, textvariable=self._poll_var, from_=5, to=3600,
                     width=8, bootstyle="primary").pack(side=LEFT, padx=(10, 0))
-
-        ttk.Separator(frame, bootstyle="default").pack(fill=X, pady=5)
-
-        ttk.Label(frame, text="外观", font=("", 10, "bold"), bootstyle="primary").pack(anchor=W)
-        tf = ttk.Frame(frame)
-        tf.pack(fill=X, pady=(5, 10))
-        ttk.Radiobutton(tf, text="浅色", value=THEME_LIGHT, variable=self._theme_var,
-                        bootstyle="primary").pack(side=LEFT, padx=(0, 15))
-        ttk.Radiobutton(tf, text="深色", value=THEME_DARK, variable=self._theme_var,
-                        bootstyle="primary").pack(side=LEFT)
 
         ttk.Separator(frame, bootstyle="default").pack(fill=X, pady=5)
 
@@ -545,7 +532,6 @@ class SettingsDialog(tk.Toplevel):
 
     def _on_save_clicked(self):
         self._config["poll_interval_seconds"] = self._poll_var.get()
-        self._config["theme"] = self._theme_var.get()
         self._config["close_to_tray"] = self._close_tray_var.get()
         self._config["start_minimized"] = self._start_minimized_var.get()
         self._config["notify_on_success"] = self._notify_success_var.get()
