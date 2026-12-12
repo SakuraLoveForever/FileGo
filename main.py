@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import argparse
 import ctypes
 
-from config import logger, APP_NAME, APP_VERSION
+from config import logger, setup_logging, APP_NAME, APP_VERSION
 from services.single_instance import try_acquire, notify_existing
 
 
@@ -40,6 +40,8 @@ def main():
         help="启动时最小化到系统托盘",
     )
     args = parser.parse_args()
+
+    setup_logging()
 
     # Windows DPI 修复
     set_dpi_awareness()

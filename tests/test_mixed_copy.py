@@ -1,4 +1,6 @@
 import json
+import gc
+import queue
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,8 +8,13 @@ from unittest.mock import patch
 
 from config import BACKUP_FILE, BACKUP_FOLDER
 from models.task import Task
-from scheduler.executor import Executor
+from scheduler.executor import Executor, RunRequest
 from services.file_copy import copy_all
+
+
+def tearDownModule():
+    # Release destroyed Tk/Variable cycles before later tests start workers.
+    gc.collect()
 
 
 class MixedCopyTests(unittest.TestCase):
@@ -78,10 +85,20 @@ class MixedCopyTests(unittest.TestCase):
                         dests=[str(dest1), str(dest2)],
                         source_modes=[BACKUP_FOLDER, BACKUP_FILE])
             task = Task.from_dict(json.loads(json.dumps(task.to_dict())))
-            results = []
-            Executor(lambda *args: results.append(args))._execute(task, None, False)
-            self.assertTrue(results[-1][2], results[-1][3])
-            self.assertIn("2 组", results[-1][3])
+            results = queue.Queue()
+            executor = Executor(results)
+            executor.start()
+            try:
+                executor.submit(RunRequest("test-run", "test-group", task.task_id, 0,
+                                           task.name, tuple(task.sources), tuple(task.dests),
+                                           tuple(task.source_modes)))
+                result = results.get(timeout=5)
+                self.assertTrue(result.success, result.message)
+                self.assertIn("2 组", result.message)
+            finally:
+                executor.stop()
+                executor.join(timeout=5)
+                self.assertFalse(executor.is_alive())
             # 目标 #1 只收到文件夹内容
             self.assertEqual((dest1 / "nested" / "child.txt").read_text(), "child")
             self.assertEqual((dest1 / "keep.txt").read_text(), "keep")
@@ -95,6 +112,9 @@ class MixedCopyTests(unittest.TestCase):
         import ttkbootstrap as ttk
         from ui.dialogs import TaskEditDialog, BACKUP_MODE_LABELS
 
+        style_patch = patch.object(ttk.Style, "instance", None)
+        style_patch.start()
+        self.addCleanup(style_patch.stop)
         root = ttk.Window()
         root.withdraw()
         try:
@@ -108,23 +128,23 @@ class MixedCopyTests(unittest.TestCase):
             from ttkbootstrap.utility import scale_size
             self.assertLessEqual(dialog.winfo_reqwidth(), scale_size(root, 680))
             self.assertLessEqual(dialog.winfo_reqheight(), scale_size(root, 650))
-            editor = dialog._src_editor
+            editor = dialog._pairs_editor
             self.assertEqual(editor.get_modes(), [BACKUP_FOLDER, BACKUP_FOLDER])
-            editor._mode_vars[1].set(BACKUP_MODE_LABELS[BACKUP_FILE])
+            editor.rows[1].mode_var.set(BACKUP_MODE_LABELS[BACKUP_FILE])
             with patch("ui.dialogs.filedialog.askopenfilename", return_value="picked.txt"):
-                editor._browse(editor._paths[1], editor._mode_vars[1])
+                editor.rows[1].browse()
             # 删除源 #1 时，目标 #1 同步删除，保持按序号配对
-            editor._remove_row(editor._rows[0], editor._paths[0])
-            self.assertEqual(dialog._dst_editor.get_paths(), ["dest2"])
+            editor.remove_pair(editor.rows[0])
+            self.assertEqual(editor.get_dests(), ["dest2"])
             # 添加一组：源和目标各加一行
             editor._add_btn.invoke()
-            self.assertEqual(editor.row_count, 2)
-            self.assertEqual(dialog._dst_editor.row_count, 2)
-            editor._mode_vars[1].set(BACKUP_MODE_LABELS[BACKUP_FOLDER])
+            self.assertEqual(len(editor.get_sources()), 2)
+            self.assertEqual(len(editor.get_dests()), 2)
+            editor.rows[1].mode_var.set(BACKUP_MODE_LABELS[BACKUP_FOLDER])
             with patch("ui.dialogs.filedialog.askdirectory", return_value="new-folder"):
-                editor._browse(editor._paths[1], editor._mode_vars[1])
+                editor.rows[1].browse()
             with patch("ui.dialogs.filedialog.askdirectory", return_value="new-dest"):
-                dialog._dst_editor._browse(dialog._dst_editor._paths[1])
+                editor.rows[1].browse(source=False)
             dialog._on_save()
             self.assertIsNotNone(dialog.result)
             self.assertEqual(dialog.result.sources, ["picked.txt", "new-folder"])
@@ -133,8 +153,8 @@ class MixedCopyTests(unittest.TestCase):
             self.assertEqual(dialog.result.task_id, original.task_id)
             with patch.object(TaskEditDialog, "wait_window"):
                 reopened = TaskEditDialog(root, dialog.result)
-            self.assertEqual(reopened._src_editor.get_modes(), [BACKUP_FILE, BACKUP_FOLDER])
-            self.assertEqual(reopened._dst_editor.get_paths(), ["dest2", "new-dest"])
+            self.assertEqual(reopened._pairs_editor.get_modes(), [BACKUP_FILE, BACKUP_FOLDER])
+            self.assertEqual(reopened._pairs_editor.get_dests(), ["dest2", "new-dest"])
             reopened.destroy()
         finally:
             root.destroy()

@@ -1,80 +1,83 @@
-"""
-执行器线程 — 从队列中取出任务，按 1 对 1 配对执行复制
-"""
+"""单复制工作线程：只处理不可变快照，通过队列返回结果。"""
 
 import queue
 import threading
-import traceback
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Callable
 
-from config import logger, STATUS_RUNNING
-from models.task import Task
-from models.task_group import TaskGroup
-from services.file_copy import copy_all
+from config import logger
+from services.file_copy import CopyResult, copy_all
+
+
+@dataclass(frozen=True)
+class RunRequest:
+    run_id: str
+    group_id: str
+    task_id: str
+    revision: int
+    task_name: str
+    sources: tuple[str, ...]
+    dests: tuple[str, ...]
+    source_modes: tuple[str, ...]
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return self.group_id, self.task_id
+
+
+@dataclass(frozen=True)
+class RunResult:
+    request: RunRequest
+    success: bool
+    message: str
+    finished_at: datetime
 
 
 class Executor(threading.Thread):
-    """后台线程：消费任务队列，执行源 → 目标的 1 对 1 配对复制。"""
+    """复制期间不访问可变任务、存储或 Tk；停止不等待文件 I/O。"""
 
-    def __init__(self, on_result: Callable[[Task, TaskGroup, bool, str], None]):
+    def __init__(self, results: queue.Queue,
+                 copy: Callable[..., CopyResult] = copy_all,
+                 clock: Callable[[], datetime] = datetime.now):
         super().__init__(daemon=True, name="FileGo-Executor")
-        self._queue: queue.Queue = queue.Queue()
-        self._on_result = on_result
+        self._requests: queue.Queue = queue.Queue()
+        self._results = results
+        self._copy = copy
+        self._clock = clock
         self._stop_event = threading.Event()
-        self._running_event = threading.Event()
+
+    def submit(self, request: RunRequest) -> bool:
+        if self._stop_event.is_set():
+            return False
+        self._requests.put(request)
+        return True
 
     def run(self) -> None:
         logger.info("执行器线程已启动")
         while not self._stop_event.is_set():
+            request = self._requests.get()
             try:
-                task, group, run_skipped = self._queue.get(timeout=1.0)
-            except queue.Empty:
-                continue
-
-            if task is None:
-                break
-
-            self._running_event.set()
-            try:
-                self._execute(task, group, run_skipped)
-            except Exception as e:
-                tb = traceback.format_exc()
-                logger.error(f"执行异常详情:\n{tb}")
-                self._on_result(task, group, False, f"异常: {e}")
+                if request is None or self._stop_event.is_set():
+                    break
+                pairs = sum(bool(source.strip() and dest.strip())
+                            for source, dest in zip(request.sources, request.dests))
+                logger.info("执行: [%s] %d 组 1对1 复制", request.task_name, pairs)
+                try:
+                    result = self._copy(request.sources, request.dests, request.source_modes)
+                    success, message = result.success, result.message
+                except Exception as error:
+                    logger.exception("复制任务异常: %s", request.task_name)
+                    success, message = False, f"异常: {error}"
+                logger.log(20 if success else 40, "%s: %s — %s",
+                           "成功" if success else "失败", request.task_id[:8], message)
+                if not self._stop_event.is_set():
+                    self._results.put(RunResult(request, success, message, self._clock()))
             finally:
-                self._queue.task_done()
-                self._running_event.clear()
-
+                self._requests.task_done()
         logger.info("执行器线程已停止")
 
-    def _execute(self, task: Task, group: TaskGroup, run_skipped: bool) -> None:
-        if not run_skipped and not task.enabled:
-            return
-
-        pairs = task.pair_count
-        logger.info(f"执行: [{task.name}] {pairs} 组 1对1 复制")
-        self._on_result(task, group, True, STATUS_RUNNING)
-
-        result = copy_all(task.sources, task.dests, task.source_modes)
-
-        if result.success:
-            logger.info(f"成功: {(task.task_id or "?")[:8]} — {result.message}")
-        else:
-            logger.error(f"失败: {(task.task_id or "?")[:8]} — {result.message}")
-
-        self._on_result(task, group, result.success, result.message)
-
-    def enqueue(self, task: Task, group: TaskGroup, run_skipped: bool = False) -> None:
-        self._queue.put((task, group, run_skipped))
-
     def stop(self) -> None:
-        """停止执行器（非阻塞，安全可在 GUI 线程调用）。
-
-        发送停止信号和哨兵值后立即返回。
-        正在运行的任务由 daemon 线程自然终止。
-        """
+        """停止接收任务；正在进行的文件操作不阻塞 GUI 退出。"""
         self._stop_event.set()
-        try:
-            self._queue.put((None, None, False))  # 哨兵，打破 run() 中的循环
-        except Exception:
-            pass
+        self._requests.put(None)

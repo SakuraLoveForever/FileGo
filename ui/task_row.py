@@ -1,147 +1,97 @@
-"""
-TaskRow — 单个任务在列表中的显示行（ttkbootstrap 美化版）
-"""
+"""任务卡片：配对路径、执行状态与操作。"""
 
 import os
-from pathlib import Path
 import subprocess
+from datetime import datetime
+from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox
-import ttkbootstrap as ttk
-from ttkbootstrap.constants import *
-from ttkbootstrap.tooltip import ToolTip
 
-from config import (
-    SCHEDULE_INTERVAL,
-    SCHEDULE_DAILY,
-    SCHEDULE_MANUAL,
-    STATUS_RUNNING,
-    STATUS_SUCCESS,
-    BACKUP_FOLDER,
-)
+import ttkbootstrap as ttk
+from ttkbootstrap.tooltip import ToolTip
+from ttkbootstrap.utility import scale_size
+
+from config import SCHEDULE_INTERVAL, SCHEDULE_DAILY, SCHEDULE_MANUAL, STATUS_RUNNING
 from models.task import Task
+from ui.styles import install_styles, SURFACE, FONT_FAMILY
 
 
 class TaskRow(ttk.Frame):
-    """任务列表中的单行卡片控件。"""
-
-    STATUS_MAP = {
-        "idle": "secondary",
-        "success": "success",
-        "running": "info",
-    }
+    """只展示模型；所有业务操作通过应用回调进行。"""
 
     def __init__(self, parent, task: Task, callbacks: dict):
-        super().__init__(parent, padding=8)
+        install_styles(parent)
+        super().__init__(parent, style="FG.Card.TFrame", padding=scale_size(parent, (14, 8)))
         self.task = task
         self._callbacks = callbacks
-
-        self._enabled_var = tk.BooleanVar(value=task.enabled)
-        self._status_var = tk.StringVar()
-        self._next_run_var = tk.StringVar()
-        self._pair_info_var = tk.StringVar()
+        self._enabled_var = tk.BooleanVar(master=self, value=task.enabled)
+        self._status_var = tk.StringVar(master=self)
+        self._next_run_var = tk.StringVar(master=self)
+        self._pair_info_var = tk.StringVar(master=self)
+        self._schedule_var = tk.StringVar(master=self)
+        self._last_run_var = tk.StringVar(master=self)
+        self._error_var = tk.StringVar(master=self)
         self._displayed_paths = None
         self._build()
+        self.update_display(task)
 
     def _build(self):
-        """构建卡片式行 UI。"""
-        # 主行：启用 + 名称 + 配对信息 + 状态 + 按钮
-        main = ttk.Frame(self)
-        main.pack(fill=X)
-        main.columnconfigure(2, weight=1)
-
-        # 启用开关
-        ttk.Checkbutton(main, variable=self._enabled_var,
-                        command=self._on_toggle, bootstyle="primary-round-toggle").grid(
-            row=0, column=0, padx=(0, 8))
-
-        # 任务名称
-        name_lbl = ttk.Label(main, text=self.task.name, font=("", 10, "bold"))
-        name_lbl.grid(row=0, column=1, sticky=W, padx=(0, 10))
-
-        # 配对信息
-        ttk.Label(main, textvariable=self._pair_info_var,
-                  bootstyle="secondary", font=("", 8)).grid(
-            row=0, column=2, sticky=W)
-
-        # 状态
-        status_frame = ttk.Frame(main)
-        status_frame.grid(row=0, column=3, padx=5)
-
-        self._status_badge = ttk.Label(status_frame, textvariable=self._status_var,
-                                       font=("", 8), padding=(8, 2))
-        self._status_badge.pack()
-
-        # 按钮组
-        btn_frame = ttk.Frame(main)
-        btn_frame.grid(row=0, column=4)
-
-        ttk.Button(btn_frame, text="▶ 运行", bootstyle="success-outline",
-                   command=self._on_run, width=7).pack(side=LEFT, padx=2)
-        ttk.Button(btn_frame, text="编辑", bootstyle="primary-outline",
-                   command=self._on_edit, width=5).pack(side=LEFT, padx=2)
-        ttk.Button(btn_frame, text="删除", bootstyle="danger-outline",
-                   command=self._on_delete, width=5).pack(side=LEFT, padx=2)
+        header = ttk.Frame(self, style="FG.Surface.TFrame")
+        header.pack(fill="x")
+        header.columnconfigure(1, weight=1)
+        self._enabled_check = ttk.Checkbutton(header, variable=self._enabled_var, command=self._on_toggle,
+                                               text="启用", style="FG.Surface.Round.Toggle")
+        self._enabled_check.grid(row=0, column=0, padx=(0, 12))
+        ToolTip(self._enabled_check, text="启用或停用自动执行；停用后仍可手动运行")
+        self._name_label = ttk.Label(header, text=self.task.name, style="FG.CardTitle.TLabel",
+                                     width=1, anchor="w")
+        self._name_label.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        ToolTip(self._name_label, text=self.task.name)
+        self._status_badge = ttk.Label(header, textvariable=self._status_var,
+                                       style="FG.Idle.TLabel")
+        self._status_badge.grid(row=0, column=2, padx=(0, 8))
+        self._run_button = ttk.Button(header, text="运行", width=5,
+                                      style="FG.Secondary.TButton", command=self._on_run)
+        self._run_button.grid(row=0, column=3, padx=(0, 4))
+        ttk.Button(header, text="编辑", width=4, style="FG.CardLink.TButton",
+                   command=self._on_edit).grid(row=0, column=4, padx=(0, 2))
+        ttk.Button(header, text="删除", width=4, style="FG.Danger.TButton",
+                   command=self._on_delete).grid(row=0, column=5)
 
         # 每组复制关系分为来源、目标两行，路径可横向滚动和复制。
-        self._paths_frame = ttk.Frame(self)
-        self._paths_frame.pack(fill=X, padx=(22, 0), pady=(6, 0))
+        self._paths_frame = ttk.Frame(self, style="FG.Surface.TFrame")
+        self._paths_frame.pack(fill="x", pady=(8, 0))
         self._paths_frame.columnconfigure(1, weight=1)
 
-        # 信息行：调度信息 + 上次运行 + 下次运行
-        info = ttk.Frame(self)
-        info.pack(fill=X, pady=(5, 0))
+        info = ttk.Frame(self, style="FG.Surface.TFrame")
+        info.pack(fill="x", pady=(8, 0))
+        info.columnconfigure(1, weight=1)
+        ttk.Label(info, textvariable=self._schedule_var, style="FG.CardMuted.TLabel").grid(
+            row=0, column=0, sticky="w")
+        ttk.Label(info, textvariable=self._last_run_var, style="FG.CardMuted.TLabel").grid(
+            row=0, column=1, sticky="w", padx=(14, 8))
+        ttk.Label(info, textvariable=self._next_run_var, style="FG.CardMuted.TLabel").grid(
+            row=0, column=2, sticky="e")
+        self._error_label = ttk.Label(self, textvariable=self._error_var,
+                                      style="FG.Error.TLabel", anchor="w", padding=0)
+        self._error_tooltip = ToolTip(self._error_label, text="")
+        self.bind("<Configure>", self._on_resize, add="+")
 
-        if self.task.schedule_type == SCHEDULE_INTERVAL:
-            sched_text = f"⏱ 每 {self.task.schedule_value} 分钟"
-        elif self.task.schedule_type == SCHEDULE_DAILY:
-            sched_text = f"🕐 每日 {self.task.schedule_value}"
-        else:
-            sched_text = "👆 仅手动"
-
-        if BACKUP_FOLDER in self.task.source_modes:
-            ttk.Label(info, text=self.task.mode_label, bootstyle="info", font=("", 8)).pack(
-                side=LEFT, padx=(22, 5))
-
-        ttk.Label(info, text=sched_text, bootstyle="secondary", font=("", 8)).pack(
-            side=LEFT, padx=(22, 15))
-
-        if self.task.last_run:
-            last_text = f"上次: {self.task.last_run[:16].replace('T', ' ')} "
-            if self.task.last_status.startswith("success"):
-                last_text += "✓"
-                ttk.Label(info, text=last_text, bootstyle="success",
-                          font=("", 8)).pack(side=LEFT, padx=5)
-            elif self.task.last_status.startswith("error"):
-                last_text += "✗"
-                ttk.Label(info, text=last_text, bootstyle="danger",
-                          font=("", 8)).pack(side=LEFT, padx=5)
-            else:
-                ttk.Label(info, text=last_text, bootstyle="secondary",
-                          font=("", 8)).pack(side=LEFT, padx=5)
-
-        ttk.Label(info, textvariable=self._next_run_var,
-                  bootstyle="secondary", font=("", 8)).pack(side=RIGHT, padx=5)
-
-        self.update_display(self.task)
+    def _on_resize(self, event):
+        self._error_label.configure(wraplength=max(100, event.width - scale_size(self, 36)))
 
     def update_display(self, task: Task):
-        """根据最新任务数据更新显示。"""
+        """根据最新任务数据更新显示，不重建未改变的路径控件。"""
         self.task = task
         self._enabled_var.set(task.enabled)
-
-        # 源 → 目标 配对摘要
-        srcs = task.sources if isinstance(task.sources, list) else []
-        dsts = task.dests if isinstance(task.dests, list) else []
-        sc = len([s for s in srcs if isinstance(s, str) and s.strip()])
-        dc = len([d for d in dsts if isinstance(d, str) and d.strip()])
-        if task.pair_count == 0:
-            self._pair_info_var.set("未配置")
-        elif sc != dc:
-            self._pair_info_var.set(f"⚠ {sc}源 ≠ {dc}目标，需按序号配对")
-        else:
-            self._pair_info_var.set(f"🔗 {task.pair_count} 组 1对1 复制")
-
+        self._enabled_check.configure(text="启用" if task.enabled else "停用")
+        self._name_label.configure(text=task.name)
+        srcs, dsts = task.sources, task.dests
+        sc = sum(bool(s.strip()) for s in srcs)
+        dc = sum(bool(d.strip()) for d in dsts)
+        self._pair_info_var.set("未配置配对" if task.pair_count == 0 else
+                                f"{sc} 个源 / {dc} 个目标" if sc != dc else
+                                f"{task.pair_count} 组配对 · {task.mode_label}")
         paths = (tuple(srcs), tuple(dsts))
         if paths != self._displayed_paths:
             self._displayed_paths = paths
@@ -154,56 +104,61 @@ class TaskRow(ttk.Frame):
                     continue
                 for offset, (label, path) in enumerate((("来源", source), ("目标", dest))):
                     row = i * 2 + offset
-                    pady = (6 if i and offset == 0 else 1, 1)
-                    ttk.Label(self._paths_frame, text=f"#{i + 1} {label}",
-                              bootstyle="secondary", font=("", 9)).grid(
-                        row=row, column=0, sticky=W, padx=(0, 8), pady=pady)
-                    entry = ttk.Entry(self._paths_frame, width=1, font=("", 9))
+                    pady = (5 if i and offset == 0 else 1, 1)
+                    ttk.Label(self._paths_frame, text=f"{label} {i + 1}", width=6,
+                              style="FG.CardMuted.TLabel").grid(
+                        row=row, column=0, sticky="w", padx=(0, 8), pady=pady)
+                    entry = ttk.Entry(self._paths_frame, width=1, style="FG.Path.TEntry",
+                                       font=("Consolas", 10))
                     entry.insert(0, path or "未配置")
                     entry.configure(state="readonly")
-                    entry.grid(row=row, column=1, sticky=EW, pady=pady)
+                    entry.grid(row=row, column=1, sticky="ew", pady=pady)
                     ToolTip(entry, text=path or "未配置")
-                    button = ttk.Button(
-                        self._paths_frame, text="打开", width=4,
-                        bootstyle="secondary-outline", padding=(4, 1),
-                        state=NORMAL if path.strip() else DISABLED,
-                        command=lambda p=path: self._open_location(p))
+                    button = ttk.Button(self._paths_frame, text="打开", width=4,
+                                         style="FG.CardLink.TButton", padding=(8, 2),
+                                         state="normal" if path.strip() else "disabled",
+                                         command=lambda p=path: self._open_location(p))
                     button.grid(row=row, column=2, padx=(6, 0), pady=pady)
                     ToolTip(button, text="在文件资源管理器中打开位置")
 
-        # 状态标签
         status = task.last_status
         if status == STATUS_RUNNING:
-            self._status_var.set("⏳ 运行中")
-            self._status_badge.configure(bootstyle="info")
-        elif status == "idle":
-            self._status_var.set("— 空闲")
-            self._status_badge.configure(bootstyle="secondary")
+            queued = self._callbacks.get("is_queued", lambda task: False)(task)
+            label, kind = ("排队中" if queued else "正在复制"), "Running"
         elif status.startswith("success"):
-            self._status_var.set("✓ 成功")
-            self._status_badge.configure(bootstyle="success")
+            label, kind = "已完成", "Success"
         elif status.startswith("error"):
-            self._status_var.set("✗ 失败")
-            self._status_badge.configure(bootstyle="danger")
+            label, kind = "执行失败", "Error"
         else:
-            self._status_var.set(status)
-            self._status_badge.configure(bootstyle="secondary")
-
-        # 下次运行
-        if task.next_run:
+            label, kind = ("就绪" if task.enabled and task.schedule_type == SCHEDULE_MANUAL else
+                           "等待计划" if task.enabled else "已停用"), "Idle"
+        self._status_var.set(label)
+        self._status_badge.configure(style=f"FG.{kind}.TLabel")
+        self._run_button.configure(state="disabled" if status == STATUS_RUNNING else "normal")
+        if task.schedule_type == SCHEDULE_INTERVAL:
+            schedule = f"每 {task.schedule_value} 分钟"
+        elif task.schedule_type == SCHEDULE_DAILY:
+            schedule = f"每天 {task.schedule_value}"
+        else:
+            schedule = "仅手动执行"
+        self._schedule_var.set(f"{schedule} · {task.mode_label}")
+        self._last_run_var.set(f"上次 {task.last_run[5:16].replace('T', ' ')}" if task.last_run
+                               else "尚未运行")
+        self._next_run_var.set("已停用自动执行" if not task.enabled else
+                               "" if task.schedule_type == SCHEDULE_MANUAL else "等待计划")
+        if task.enabled and task.next_run and task.schedule_type != SCHEDULE_MANUAL:
             try:
-                from datetime import datetime
                 nr = datetime.fromisoformat(task.next_run)
-                self._next_run_var.set(f"下次: {nr.strftime('%m-%d %H:%M')}")
+                self._next_run_var.set(f"下次 {nr.strftime('%m-%d %H:%M')}")
             except (ValueError, TypeError):
-                self._next_run_var.set("")
+                pass
+        if status.startswith("error"):
+            message = status.partition(":")[2].strip() or "执行失败，请查看运行日志"
+            self._error_var.set(message if len(message) <= 160 else message[:157] + "…")
+            self._error_tooltip.text = message
+            self._error_label.pack(fill="x", pady=(8, 0))
         else:
-            if task.schedule_type == SCHEDULE_MANUAL:
-                self._next_run_var.set("手动触发")
-            elif not task.enabled:
-                self._next_run_var.set("已禁用")
-            else:
-                self._next_run_var.set("等待调度...")
+            self._error_label.pack_forget()
 
     def _open_location(self, path: str):
         """文件选中定位，文件夹直接打开；通配符定位到所在文件夹。"""
@@ -231,7 +186,7 @@ class TaskRow(ttk.Frame):
         self._callbacks.get("on_edit", lambda t: None)(self.task)
 
     def _on_delete(self):
-        pairs_info = f"{self.task.pair_count} 组 1对1 复制" if self.task.pair_count > 0 else "无文件"
-        if messagebox.askyesno("确认删除",
-                               f"确定要删除任务 [{self.task.name}] 吗？\n\n{pairs_info}\n\n此操作不可撤销。"):
+        pairs_info = f"{self.task.pair_count} 组配对" if self.task.pair_count else "未配置配对"
+        if messagebox.askyesno("删除任务", f"确定删除任务「{self.task.name}」吗？\n\n"
+                               f"{pairs_info}。仅删除任务，不删除源文件或目标文件。", parent=self):
             self._callbacks.get("on_delete", lambda t: None)(self.task)

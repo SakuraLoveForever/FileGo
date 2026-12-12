@@ -36,6 +36,8 @@ class Task:
 
     def __post_init__(self):
         """确保 sources 和 dests 始终是列表。"""
+        if not self.task_id:
+            self.task_id = uuid.uuid4().hex[:12]
         if self.sources is None:
             object.__setattr__(self, 'sources', [""])
         if self.dests is None:
@@ -155,7 +157,7 @@ class Task:
                 h, m = int(parts[0]), int(parts[1])
                 if not (0 <= h <= 23 and 0 <= m <= 59):
                     raise ValueError
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, AttributeError):
                 errors.append("每日时间格式必须为 HH:MM (如 02:30)")
         return errors
 

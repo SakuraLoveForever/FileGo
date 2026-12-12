@@ -1,3 +1,4 @@
+import gc
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +10,11 @@ from models.task import Task
 from models.task_group import TaskGroup
 from ui.dialogs import GroupEditDialog, SettingsDialog, TaskEditDialog
 from ui.main_window import MainWindow
+
+
+def tearDownModule():
+    # Window destruction does not itself collect Python/Tcl reference cycles.
+    gc.collect()
 
 
 class DarkThemeTests(unittest.TestCase):

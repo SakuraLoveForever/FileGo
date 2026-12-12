@@ -20,18 +20,15 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [1/3] Stopping running FileGo...
-taskkill /IM FileGo.exe /F >nul 2>&1
-timeout /t 1 /nobreak >nul 2>&1
-
-echo [2/3] Building EXE with Python 3.12...
-py -3.12 -m PyInstaller --noconfirm --clean FileGo-debug.spec
+echo [1/2] Building EXE with Python 3.12...
+py -3.12 -m PyInstaller --noconfirm --clean --onefile --windowed --name FileGo --specpath build --workpath build\pyinstaller --distpath dist --icon "%~dp0resources\icon.ico" --hidden-import pystray --hidden-import PIL.Image --hidden-import PIL.ImageDraw --hidden-import ttkbootstrap main.py
 if errorlevel 1 (
     echo.
     echo [ERROR] Build failed. See the log above.
+    echo         If FileGo is running, exit it normally from the tray and retry.
     exit /b 1
 )
 
-echo [3/3] Done!
+echo [2/2] Done!
 echo Output: %~dp0dist\FileGo.exe
 endlocal

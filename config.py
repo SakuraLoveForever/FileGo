@@ -61,15 +61,20 @@ STATUS_ERROR = "error"
 STATUS_RUNNING = "running"
 
 
-def setup_logging():
-    """初始化日志系统。"""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+logger = logging.getLogger(APP_NAME)
 
-    logger = logging.getLogger(APP_NAME)
+
+def setup_logging(data_dir: Path = DATA_DIR):
+    """显式初始化日志系统；重复调用不会添加重复处理器。"""
+    if logger.handlers:
+        return logger
+
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
     logger.setLevel(logging.DEBUG)
 
     # 文件处理器
-    fh = logging.FileHandler(LOG_FILE, encoding="utf-8")
+    fh = logging.FileHandler(data_dir / LOG_FILE.name, encoding="utf-8")
     fh.setLevel(logging.DEBUG)
     fh.setFormatter(logging.Formatter(LOG_FORMAT, LOG_DATE_FORMAT))
     logger.addHandler(fh)
@@ -81,6 +86,3 @@ def setup_logging():
     logger.addHandler(ch)
 
     return logger
-
-
-logger = setup_logging()

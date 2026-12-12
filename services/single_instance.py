@@ -41,11 +41,10 @@ def try_acquire() -> tuple[bool, socket.socket | None]:
 def notify_existing():
     """通知已有实例显示窗口。"""
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(1.0)
-        sock.connect((LOCK_HOST, LOCK_PORT))
-        sock.sendall(b"show")
-        sock.close()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(1.0)
+            sock.connect((LOCK_HOST, LOCK_PORT))
+            sock.sendall(b"show")
         return True
     except (OSError, ConnectionRefusedError):
         return False
@@ -60,16 +59,28 @@ def start_listener(server_sock: socket.socket, on_show):
         while True:
             try:
                 conn, _ = server_sock.accept()
-                data = conn.recv(4)
-                conn.close()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+            try:
+                with conn:
+                    conn.settimeout(1.0)
+                    data = b""
+                    while len(data) < 4:
+                        chunk = conn.recv(4 - len(data))
+                        if not chunk:
+                            break
+                        data += chunk
                 if data == b"show":
                     logger.info("收到显示窗口请求")
                     if on_show:
                         on_show()
             except OSError:
-                break
+                continue
             except Exception:
-                pass
+                logger.exception("处理显示窗口请求失败")
 
     thread = threading.Thread(target=listen, daemon=True, name="FileGo-LockListener")
     thread.start()

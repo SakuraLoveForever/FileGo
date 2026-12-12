@@ -1,3 +1,4 @@
+import gc
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,11 @@ from models.task import Task
 from ui.task_row import TaskRow
 
 
+def tearDownModule():
+    # Collect Tk variables/images on the same thread as the test window.
+    gc.collect()
+
+
 class TaskPathTests(unittest.TestCase):
     def test_each_pair_has_two_path_rows_with_matching_open_buttons(self):
         # ttkbootstrap caches its Style across the other GUI test's destroyed root.
@@ -18,6 +24,8 @@ class TaskPathTests(unittest.TestCase):
         root = ttk.Window()
         root.withdraw()
         self.addCleanup(root.destroy)
+        # Cleanup runs LIFO: flush pending ttk style work before destroying Tk.
+        self.addCleanup(root.update_idletasks)
         task = Task(sources=["source one.txt", "source two"], dests=["dest one", "dest two"])
         row = TaskRow(root, task, {})
         with patch.object(row, "_open_location") as open_location:
