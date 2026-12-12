@@ -7,6 +7,7 @@ captures the desktop. Windows PrintWindow renders only this process's HWND.
 import argparse
 from contextlib import ExitStack
 import ctypes
+from datetime import datetime
 from ctypes import wintypes
 import os
 from pathlib import Path
@@ -162,9 +163,30 @@ def create_previews(output):
         main = MainWindow(PreviewApp(groups))
         try:
             panel = main._panels[groups[0].group_id]
-            panel.add_log("示例数据预览：此窗口不会执行复制任务。")
-            panel.add_log("09:30 工作资料与项目配置：全部成功，2 组配对。")
+            examples = [("09:30:02", "成功 · 工作资料与项目配置：全部成功，2 组配对。"),
+                        ("09:32:00", "执行中 · 手动导出报表"),
+                        ("09:32:01", "失败 · 手动导出报表：示例目标不可写，请检查目录权限。")]
+            with patch("ui.log_view.datetime") as clock:
+                for timestamp, message in examples:
+                    clock.now.return_value = datetime.strptime(timestamp, "%H:%M:%S")
+                    panel.add_log(message)
+            groups[0].tasks[2].last_status = "error: 示例目标不可写，请检查目录权限。"
+            groups[0].tasks[2].last_run = "2026-12-12T09:32:01"
+            panel.update_task_row(groups[0].tasks[2])
             render_window(main.root, output / "main.png", (1120, 780))
+            main.show_logs()
+            main.root.update()
+            render_window(main.root, output / "log.png")
+            main.show_group(groups[0].group_id)
+            main.root.geometry("900x620+0+0")
+            main.root.update()
+            render_window(main.root, output / "main-compact.png")
+            main.show_logs()
+            main.root.update()
+            render_window(main.root, output / "log-compact.png")
+            main.show_group(groups[0].group_id)
+            main.root.geometry("1120x780+0+0")
+            main.root.update()
             task = TaskEditDialog(main.root, groups[0].tasks[0])
             try:
                 render_window(task, output / "task.png")

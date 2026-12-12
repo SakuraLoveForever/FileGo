@@ -1,6 +1,5 @@
-"""当前任务组工作区：卡片列表和按组保留的运行日志。"""
+"""当前任务组工作区：任务卡片与运行消息回调。"""
 
-from datetime import datetime
 import tkinter as tk
 import ttkbootstrap as ttk
 from ttkbootstrap.tooltip import ToolTip
@@ -9,13 +8,13 @@ from ttkbootstrap.utility import scale_size
 from models.task import Task
 from models.task_group import TaskGroup
 from ui.dialogs import TaskEditDialog
-from ui.styles import install_styles, BG, SURFACE, TEXT, MUTED, BORDER, FONT_FAMILY, NAV
+from ui.styles import install_styles, BG, TEXT, FONT_FAMILY, NAV
 from ui.symbols import symbol
 from ui.task_row import TaskRow
 
 
 class GroupPanel(ttk.Frame):
-    """组切换仅隐藏面板，不丢失日志或滚动位置。"""
+    """组切换仅隐藏面板，不丢失列表控件或滚动位置。"""
 
     def __init__(self, parent, group: TaskGroup, callbacks: dict):
         install_styles(parent)
@@ -23,8 +22,6 @@ class GroupPanel(ttk.Frame):
         self.group = group
         self._callbacks = callbacks
         self._task_rows: dict[str, TaskRow] = {}
-        self._log_open = False
-        self._log_limit = 500
         self._build()
         self.refresh()
 
@@ -70,28 +67,6 @@ class GroupPanel(ttk.Frame):
         self._wheel_root = self.winfo_toplevel()
         self._wheel_binding = self._wheel_root.bind("<MouseWheel>", self._on_mousewheel, add="+")
         self._focus_binding = self._wheel_root.bind("<FocusIn>", self._on_focus_in, add="+")
-
-        self._log_header = ttk.Frame(self)
-        self._log_header.pack(fill="x", pady=(16, 0))
-        self._log_toggle = ttk.Button(self._log_header, text="运行日志", style="FG.Link.TButton",
-                                      image=symbol(self, "expand", MUTED), compound="left",
-                                      command=self.toggle_log, padding=(0, 6))
-        self._log_toggle.pack(side="left")
-        self._latest_log = tk.StringVar(master=self, value="尚无运行记录")
-        latest = ttk.Label(self._log_header, textvariable=self._latest_log,
-                            style="FG.Muted.TLabel", width=1, anchor="e")
-        latest.pack(side="left", fill="x", expand=True, padx=(16, 0))
-        self._log_body = ttk.Frame(self)
-        self._log_text = tk.Text(self._log_body, height=5, state="disabled", font=(FONT_FAMILY, 9),
-                                 wrap="word", bg="#1B1E23", fg=MUTED, insertbackground=TEXT,
-                                 relief="flat", borderwidth=0, padx=12, pady=8,
-                                 highlightthickness=1, highlightbackground=BORDER,
-                                 highlightcolor=BORDER, takefocus=True)
-        scroll = ttk.Scrollbar(self._log_body, command=self._log_text.yview)
-        self._log_text.configure(yscrollcommand=scroll.set)
-        self._log_text.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
-        self._log_text.tag_configure("failure", foreground="#FFAAA3")
 
     def _on_content_resize(self, event=None):
         self._canvas.configure(scrollregion=self._canvas.bbox("all"))
@@ -186,26 +161,8 @@ class GroupPanel(ttk.Frame):
                 self._task_rows[task.task_id].update_display(task)
         self._update_count()
 
-    def toggle_log(self):
-        self._log_open = not self._log_open
-        if self._log_open:
-            self._log_body.pack(fill="x", pady=(4, 0))
-            self._log_toggle.configure(text="收起运行日志", image=symbol(self, "collapse", MUTED))
-        else:
-            self._log_body.pack_forget()
-            self._log_toggle.configure(text="运行日志", image=symbol(self, "expand", MUTED))
-
     def add_log(self, message: str):
-        self._log_text.configure(state="normal")
-        ts = datetime.now().strftime("%H:%M:%S")
-        tag = "failure" if "失败" in message else ""
-        self._log_text.insert("end", f"[{ts}] {message}\n", tag)
-        lines = int(self._log_text.index("end-1c").split(".")[0])
-        if lines > self._log_limit:
-            self._log_text.delete("1.0", f"{lines - self._log_limit}.0")
-        self._log_text.see("end")
-        self._log_text.configure(state="disabled")
-        self._latest_log.set(message.replace("\n", " "))
+        self._callbacks.get("on_log", lambda message: None)(message)
 
     def _on_add_task(self):
         dialog = TaskEditDialog(self.winfo_toplevel())

@@ -36,6 +36,10 @@ def symbol(master, name, color, size=16):
             radians = math.radians(angle)
             line([(10 + math.cos(radians) * 6, 10 + math.sin(radians) * 6),
                   (10 + math.cos(radians) * 8, 10 + math.sin(radians) * 8)])
+    elif name == "log":
+        line([(4, 3), (16, 3), (16, 17), (4, 17), (4, 3)])
+        for y in (7, 10, 13):
+            line([(7, y), (13, y)])
     elif name == "expand":
         line([(5, 7), (10, 12), (15, 7)])
     elif name == "collapse":

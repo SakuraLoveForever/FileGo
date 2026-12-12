@@ -59,6 +59,9 @@ class WorkspaceUITests(unittest.TestCase):
     def panel(self):
         return self.window._panels[self.group.group_id]
 
+    def log(self):
+        return self.window._logs[self.group.group_id]
+
     def test_custom_styles_survive_bootstrap_widget_construction(self):
         window = self.make_window()
         style = install_styles(window.root)
@@ -99,7 +102,7 @@ class WorkspaceUITests(unittest.TestCase):
         window.show_group(self.group.group_id)
         window.refresh_all()
         self.assertIs(window._panels[self.group.group_id], panel)
-        self.assertIn("已完成第一份备份", panel._log_text.get("1.0", "end"))
+        self.assertIn("已完成第一份备份", self.log().text.get("1.0", "end"))
         self.assertEqual(window._navigation.selection(), (self.group.group_id,))
         self.assertEqual(window._navigation.focus(), self.group.group_id)
         self.assertEqual(len(window._navigation.get_children()), 2)
@@ -151,16 +154,194 @@ class WorkspaceUITests(unittest.TestCase):
         self.assertTrue(panel._add_button.instate(["!disabled"]))
         self.assertTrue(panel._run_all_button.instate(["disabled"]))
 
-    def test_log_can_collapse_and_keeps_latest_message(self):
+    def test_log_navigation_and_keeps_latest_message(self):
         self.make_window()
         panel = self.panel()
+        window = self.window
+        view = self.log()
+        self.assertEqual(view.master, window._log_host)
+        self.assertEqual(window._log_page.master, window._workspace)
+        self.assertEqual(window._view, "tasks")
+        self.assertEqual(window._log_page.winfo_manager(), "")
+        self.assertIn("尚无运行记录", view.text.get("1.0", "end"))
+        window._log_button.invoke()
+        self.assertEqual(window._view, "logs")
+        self.assertEqual(window._log_page.winfo_manager(), "pack")
+        self.assertEqual(panel.winfo_manager(), "")
+        self.assertEqual(window._navigation.selection(), ())
+        self.assertEqual(window._log_button.cget("style"), "FG.NavSelected.TButton")
         panel.add_log("失败：目标不可写")
-        self.assertEqual(panel._latest_log.get(), "失败：目标不可写")
-        panel._log_toggle.invoke()
-        self.assertEqual(panel._log_body.winfo_manager(), "pack")
-        panel._log_toggle.invoke()
-        self.assertEqual(panel._log_body.winfo_manager(), "")
-        self.assertIn("失败：目标不可写", panel._log_text.get("1.0", "end"))
+        self.assertEqual(view.latest, "失败：目标不可写")
+        window._log_back_button.invoke()
+        self.assertEqual(window._view, "tasks")
+        self.assertEqual(panel.winfo_manager(), "pack")
+        self.assertEqual(window._log_page.winfo_manager(), "")
+        self.assertIn("失败：目标不可写", view.text.get("1.0", "end"))
+        self.assertNotIn("尚无运行记录", view.text.get("1.0", "end"))
+        self.assertTrue(view.text.tag_ranges("failure"))
+        self.assertEqual(str(view.text.cget("state")), "disabled")
+
+    def test_log_retains_500_complete_multiline_records(self):
+        self.make_window()
+        panel = self.panel()
+        for i in range(502):
+            panel.add_log(f"记录-{i:03d} · 文件🌸\n完整详情-{i:03d}")
+        text = self.log().text.get("1.0", "end")
+        self.assertEqual(len(self.log()._entries), 500)
+        self.assertNotIn("记录-000", text)
+        self.assertNotIn("完整详情-001", text)
+        self.assertIn("记录-002 · 文件🌸\n完整详情-002", text)
+        self.assertIn("记录-501 · 文件🌸\n完整详情-501", text)
+        self.assertEqual(text.count("完整详情-"), 500)
+
+    def test_log_success_with_failure_word_in_name_is_not_an_error(self):
+        self.make_window()
+        panel = self.panel()
+        panel.add_log("成功 · 失败文件归档：全部成功")
+        self.assertFalse(self.log().text.tag_ranges("failure"))
+        self.assertTrue(self.log().text.tag_ranges("success"))
+
+    def test_log_shortcut_targets_only_selected_group_and_running_has_no_raw_token(self):
+        other = TaskGroup(name="另一个组")
+        window = self.make_window([self.group, other])
+        first, second = window._logs.values()
+        self.assertTrue(window.root.bind("<Control-l>"))
+        window._toggle_log_page()
+        self.assertEqual(window._view, "logs")
+        window.on_task_result(self.task, self.group, True, "running")
+        self.assertIn("执行中 · " + self.task.name, first.text.get("1.0", "end"))
+        self.assertNotIn("running", first.text.get("1.0", "end"))
+        self.assertIn("尚无运行记录", second.text.get("1.0", "end"))
+
+    def test_log_page_empty_groups_chooser_refresh_and_group_deletion(self):
+        window = self.make_window([])
+        window._log_button.invoke()
+        self.assertEqual(window._view, "logs")
+        self.assertEqual(window._log_empty.winfo_manager(), "pack")
+        self.assertTrue(window._log_group_selector.instate(["disabled"]))
+        first = self.app.controller.add_group("第一组")
+        second = self.app.controller.add_group("第二组")
+        window.refresh_all()
+        self.assertEqual(window._view, "logs")
+        self.assertEqual(window._selected_group_id, first.group_id)
+        window._panels[second.group_id].add_log("仅第二组的记录")
+        window._log_group_selector.current(1)
+        window._on_log_group_select()
+        self.assertEqual(window._selected_group_id, second.group_id)
+        self.assertIn("仅第二组的记录", window._logs[second.group_id].text.get("1.0", "end"))
+        self.assertNotIn("仅第二组的记录", window._logs[first.group_id].text.get("1.0", "end"))
+        window.refresh_all()
+        self.assertEqual(window._view, "logs")
+        self.assertEqual(window._selected_group_id, second.group_id)
+        self.app.controller.delete_group(second.group_id)
+        window.refresh_all()
+        self.assertEqual(window._selected_group_id, first.group_id)
+        self.assertNotIn(second.group_id, window._logs)
+        self.app.controller.delete_group(first.group_id)
+        window.refresh_all()
+        self.assertEqual(window._view, "logs")
+        self.assertIsNone(window._selected_group_id)
+        self.assertEqual(window._log_empty.winfo_manager(), "pack")
+
+    @unittest.skipUnless(sys.platform == "win32", "log navigation probe uses a private Windows desktop")
+    def test_mapped_log_page_navigation_and_background_log_scroll(self):
+        code = textwrap.dedent('''
+            import os
+            from pathlib import Path
+            import sys
+            from unittest.mock import patch
+            from scripts import preview_ui
+
+            def probe(output):
+                import ttkbootstrap as ttk
+                from app import App
+                from persistence import Store
+                from ui.main_window import MainWindow
+                store = Store(Path(os.environ['USERPROFILE']) / 'sidebar-test')
+                store.save_groups(preview_ui.example_groups())
+                app = App(store)
+                factory = ttk.Window
+                def hidden(*args, **kwargs):
+                    root = factory(*args, **kwargs)
+                    root.withdraw()
+                    return root
+                with patch.object(ttk, 'Window', side_effect=hidden), patch.object(MainWindow, '_hook_shutdown'), patch.object(MainWindow, '_schedule_refresh'), patch.object(MainWindow, '_schedule_autosave'):
+                    window = MainWindow(app)
+                app.main_window = window
+                root = window.root
+                errors = []
+                root.report_callback_exception = lambda *args: errors.append(repr(args))
+                try:
+                    root.overrideredirect(True)
+                    root.geometry('1120x780+0+0')
+                    root.deiconify()
+                    root.update()
+                    panel, background = window._panels.values()
+                    assert panel.winfo_ismapped()
+                    assert not window._log_page.winfo_ismapped()
+                    task_width = panel._canvas.winfo_width()
+                    for i in range(70):
+                        background.add_log('后台日志-' + str(i))
+                    window.show_logs(background.group.group_id)
+                    root.update()
+                    assert window._view == 'logs'
+                    assert not panel.winfo_ismapped()
+                    assert not window._navigation.selection()
+                    log = window._logs[background.group.group_id].text
+                    assert log.yview()[1] > .99, log.yview()
+                    log.yview_moveto(.2)
+                    root.update()
+                    old = log.index('@2,2')
+                    window.show_group(panel.group.group_id)
+                    root.update()
+                    background.add_log('后台继续执行')
+                    window.show_logs(background.group.group_id)
+                    root.update()
+                    assert log.index('@2,2') == old
+                    window._toggle_log_page()
+                    root.update()
+                    background.add_log('任务页时收到记录')
+                    window._toggle_log_page()
+                    root.update()
+                    assert log.index('@2,2') == old
+                    log.yview_moveto(1)
+                    root.update()
+                    root.geometry('900x620+0+0')
+                    root.update()
+                    assert log.winfo_ismapped()
+                    assert log.winfo_width() > 500
+                    log.focus_force()
+                    root.update()
+                    log.event_generate('<Control-l>')
+                    root.update()
+                    assert window._view == 'tasks'
+                    assert root.focus_get() is not log
+                    window.show_logs(panel.group.group_id)
+                    root.update()
+                    window._navigation.selection_set(panel.group.group_id)
+                    root.update()
+                    assert window._view == 'tasks', 'click original group must leave logs'
+                    root.geometry('1120x780+0+0')
+                    root.update()
+                    assert panel._canvas.winfo_width() == task_width
+                    window.show_logs()
+                    root.geometry('900x580+0+0')
+                    root.update()
+                    assert window._logs[panel.group.group_id].text.winfo_height() > 300
+                    assert window._run_all_button.winfo_rooty() + window._run_all_button.winfo_height() < root.winfo_rooty() + root.winfo_height()
+                    assert not errors, errors
+                    print('PASS: log page navigation, first background tail and historical reading retained')
+                finally:
+                    app.shutdown()
+
+            preview_ui.create_previews = probe
+            sys.argv = ['sidebar-test']
+            preview_ui.main()
+        ''')
+        result = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, encoding="utf-8", timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS: log page navigation", result.stdout)
 
     def test_failed_config_write_is_not_reported_saved(self):
         window = self.make_window()

@@ -18,6 +18,7 @@ from ui.group_panel import GroupPanel
 from ui.icons import APP_ICON_BASE64
 from ui.styles import install_styles, BG, NAV, TEXT, MUTED, ACCENT, FONT_FAMILY
 from ui.symbols import symbol
+from ui.log_view import LogView
 
 try:
     from ui.tray import TrayIcon
@@ -36,6 +37,8 @@ class MainWindow:
         install_styles(self.root)
         self._center_window(1160, 780)
         self._panels: dict[str, GroupPanel] = {}
+        self._logs: dict[str, LogView] = {}
+        self._view = "tasks"
         self._selected_group_id = None
         self._status_var = tk.StringVar(master=self.root, value="就绪")
         self._destroyed = False
@@ -107,6 +110,11 @@ class MainWindow:
         self._navigation.bind("<Button-3>", self._on_navigation_menu)
         bottom = ttk.Frame(sidebar, style="FG.Nav.TFrame")
         bottom.grid(row=4, column=0, sticky="ew", pady=(24, 0))
+        self._log_button = ttk.Button(bottom, text="运行日志", style="FG.Nav.TButton",
+                                      image=symbol(self.root, "log", MUTED), compound="left",
+                                      command=self.show_logs)
+        self._log_button.pack(fill="x", pady=(0, 8))
+        ToolTip(self._log_button, text="查看当前任务组运行日志 · Ctrl+L")
         self._run_all_button = ttk.Button(bottom, text="运行全部任务", style="FG.Nav.TButton",
                                           image=symbol(self.root, "run", MUTED), compound="left",
                                           command=self._on_run_all)
@@ -118,6 +126,7 @@ class MainWindow:
         ToolTip(version, text="任务与设置保存在 %USERPROFILE%\\.filego")
         self._workspace = ttk.Frame(self.root, padding=scale_size(self.root, (24, 24, 20, 20)))
         self._workspace.grid(row=0, column=1, sticky="nsew")
+        self._build_log_page()
         self._welcome_frame = ttk.Frame(self._workspace)
         self._build_welcome()
         status = ttk.Frame(self.root, padding=scale_size(self.root, (16, 8)))
@@ -128,6 +137,33 @@ class MainWindow:
         self._status_label.grid(row=0, column=0, sticky="ew")
         ttk.Label(status, text="自动保存 · 本机运行", style="FG.Muted.TLabel").grid(
             row=0, column=1, padx=(16, 0))
+
+    def _build_log_page(self):
+        self._log_page = ttk.Frame(self._workspace)
+        header = ttk.Frame(self._log_page)
+        header.pack(fill="x", pady=(0, 16))
+        header.columnconfigure(0, weight=1)
+        ttk.Label(header, text="运行日志", style="FG.Title.TLabel").grid(row=0, column=0, sticky="w")
+        self._log_back_button = ttk.Button(header, text="返回任务", style="FG.Secondary.TButton",
+                                           command=lambda: self.show_group(self._selected_group_id))
+        self._log_back_button.grid(row=0, column=1, sticky="e")
+        chooser = ttk.Frame(self._log_page)
+        chooser.pack(fill="x", pady=(0, 16))
+        ttk.Label(chooser, text="任务组", style="FG.Muted.TLabel").pack(side="left", padx=(0, 12))
+        self._log_group_selector = ttk.Combobox(chooser, state="readonly", style="FG.TCombobox", width=1)
+        self._log_group_selector.pack(side="left", fill="x", expand=True)
+        self._log_group_selector.bind("<<ComboboxSelected>>", self._on_log_group_select)
+        ttk.Label(chooser, text="本次会话 · 每组最多 500 条", style="FG.Muted.TLabel").pack(
+            side="right", padx=(16, 0))
+        self._log_host = ttk.Frame(self._log_page)
+        self._log_host.pack(fill="both", expand=True)
+        self._log_host.pack_propagate(False)
+        self._log_empty = ttk.Frame(self._log_host)
+        ttk.Label(self._log_empty, text="暂无任务组", style="FG.Title.TLabel").pack(pady=(48, 12))
+        ttk.Label(self._log_empty, text="创建任务组并运行任务后，可在这里查看记录。",
+                   style="FG.Muted.TLabel").pack(pady=(0, 20))
+        ttk.Button(self._log_empty, text="新建任务组", style="FG.Primary.TButton",
+                    command=self._on_add_group).pack()
 
     def _build_welcome(self):
         inner = ttk.Frame(self._welcome_frame)
@@ -145,6 +181,7 @@ class MainWindow:
         for sequence, action in (("<Control-n>", self._on_add_group),
                                  ("<Control-Shift-N>", self._add_to_selected_group),
                                  ("<F5>", self._run_selected_group),
+                                 ("<Control-l>", self._toggle_log_page),
                                  ("<Control-comma>", self._on_settings)):
             self.root.bind(sequence, lambda event, fn=action: self._shortcut(fn))
 
@@ -161,8 +198,58 @@ class MainWindow:
         if self._selected_group_id in self._panels:
             self._on_run_group(self._panels[self._selected_group_id].group)
 
+    def _toggle_log_page(self):
+        if self._view == "logs":
+            self.show_group(self._selected_group_id)
+        else:
+            self.show_logs()
+
+    def _on_log_group_select(self, event=None):
+        index = self._log_group_selector.current()
+        if 0 <= index < len(self.app.groups):
+            self.show_logs(self.app.groups[index].group_id)
+
+    def show_logs(self, group_id=None):
+        if group_id not in self._panels:
+            group_id = self._selected_group_id
+        if group_id not in self._panels:
+            group_id = next(iter(self._panels), None)
+        self._hide_workspace_views()
+        self._view = "logs"
+        self._selected_group_id = group_id
+        selected = self._navigation.selection()
+        if selected:
+            self._navigation.selection_remove(*selected)
+        self._log_button.configure(style="FG.NavSelected.TButton")
+        self._log_group_selector.configure(values=[group.name for group in self.app.groups],
+                                            state="readonly" if self.app.groups else "disabled")
+        if group_id in self._logs:
+            index = next(i for i, group in enumerate(self.app.groups) if group.group_id == group_id)
+            self._log_group_selector.current(index)
+            self._logs[group_id].pack(fill="both", expand=True)
+        else:
+            self._log_group_selector.set("")
+            self._log_empty.pack(fill="both", expand=True)
+        self._log_page.pack(fill="both", expand=True)
+
+    def _hide_workspace_views(self):
+        # 原生 Combobox 的 Tcl popdown 没有 Python 对象，不能使用 focus_get 解析它。
+        focus = str(self.root.tk.call("focus"))
+        if focus == str(self._workspace) or focus.startswith(str(self._workspace) + "."):
+            self._log_button.focus_set()
+        for panel in self._panels.values():
+            panel.pack_forget()
+        for view in self._logs.values():
+            view.remember_tail()
+            view.pack_forget()
+        self._log_empty.pack_forget()
+        self._log_page.pack_forget()
+        self._welcome_frame.pack_forget()
+
     def _create_panel(self, group: TaskGroup):
+        self._logs[group.group_id] = LogView(self._log_host)
         callbacks = {
+            "on_log": self._logs[group.group_id].add_log,
             "on_add": lambda task: self._on_add_task(group, task),
             "on_run_all": lambda: self._on_run_group(group),
             "on_run": lambda task: self._on_run_task(group, task),
@@ -183,12 +270,16 @@ class MainWindow:
         for group_id in list(self._panels):
             if group_id not in groups:
                 self._panels.pop(group_id).destroy()
+                self._logs.pop(group_id).destroy()
         for group in self.app.groups:
             if group.group_id not in self._panels:
                 self._create_panel(group)
         self._refresh_navigation()
         selected = self._selected_group_id if self._selected_group_id in groups else next(iter(groups), None)
-        self.show_group(selected)
+        if self._view == "logs":
+            self.show_logs(selected)
+        else:
+            self.show_group(selected)
 
     def _refresh_navigation(self):
         current = set(self._navigation.get_children())
@@ -205,9 +296,9 @@ class MainWindow:
         self._run_all_button.configure(state="normal" if runnable else "disabled")
 
     def show_group(self, group_id):
-        for panel in self._panels.values():
-            panel.pack_forget()
-        self._welcome_frame.pack_forget()
+        self._hide_workspace_views()
+        self._view = "tasks"
+        self._log_button.configure(style="FG.Nav.TButton")
         self._selected_group_id = group_id
         if group_id in self._panels:
             self._panels[group_id].pack(fill="both", expand=True)
@@ -220,8 +311,12 @@ class MainWindow:
 
     def _on_navigation_select(self, event=None):
         selected = self._navigation.selection()
-        if selected and selected[0] != self._selected_group_id:
+        if selected and (selected[0] != self._selected_group_id or self._view == "logs"):
             self.show_group(selected[0])
+        elif event is not None and getattr(event, "keysym", "") == "Return":
+            group_id = self._navigation.focus()
+            if group_id in self._panels:
+                self.show_group(group_id)
 
     def _set_navigation_scroll(self, first, last):
         self._nav_scrollbar.set(first, last)
@@ -370,7 +465,8 @@ class MainWindow:
             return
         panel = self._panels.get(group.group_id)
         if panel:
-            panel.add_log(f"{'执行中' if message == 'running' else '成功' if success else '失败'} · {task.name}：{message}")
+            panel.add_log(f"执行中 · {task.name}" if message == "running" else
+                          f"{'成功' if success else '失败'} · {task.name}：{message}")
             panel.update_task_row(task)
         self._refresh_navigation()
         if message == "running":
