@@ -208,6 +208,10 @@ class MainWindow:
         index = self._log_group_selector.current()
         if 0 <= index < len(self.app.groups):
             self.show_logs(self.app.groups[index].group_id)
+            # Showing another group repacks the page and moves focus away.
+            # Return it to the chooser so keyboard users can select again.
+            if event is not None:
+                self._log_group_selector.focus_set()
 
     def show_logs(self, group_id=None):
         if group_id not in self._panels:

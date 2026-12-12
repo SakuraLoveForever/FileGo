@@ -213,6 +213,22 @@ class WorkspaceUITests(unittest.TestCase):
         self.assertNotIn("running", first.text.get("1.0", "end"))
         self.assertIn("尚无运行记录", second.text.get("1.0", "end"))
 
+    def test_log_chooser_retains_keyboard_focus_when_group_changes(self):
+        window = self.make_window()
+        second = self.app.controller.add_group("第二组")
+        window.refresh_all()
+        window.show_logs()
+        window.root.deiconify()
+        window.root.update()
+        chooser = window._log_group_selector
+        chooser.focus_force()
+        window.root.update()
+        chooser.current(1)
+        chooser.event_generate("<<ComboboxSelected>>")
+        window.root.update()
+        self.assertEqual(window._selected_group_id, second.group_id)
+        self.assertIs(window.root.focus_get(), chooser)
+
     def test_log_page_empty_groups_chooser_refresh_and_group_deletion(self):
         window = self.make_window([])
         window._log_button.invoke()

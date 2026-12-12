@@ -1,3 +1,4 @@
 pystray>=0.19.0
 Pillow>=10.0.0
-ttkbootstrap>=1.10.0
+# The interface uses the ttkbootstrap 1.x tooltip and style APIs.
+ttkbootstrap>=1.10.0,<2
